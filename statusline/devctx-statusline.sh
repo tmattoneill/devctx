@@ -38,25 +38,28 @@ CONTEXT_PCT=""
 PROJECT_DIR=""
 
 if [ -n "$SESSION_JSON" ]; then
-  MODEL=$(echo "$SESSION_JSON" | jq -r '.model // empty' 2>/dev/null || true)
+  # Claude Code sends model as {id, display_name}; older payloads sent a bare id string.
+  MODEL=$(echo "$SESSION_JSON" | jq -r 'if (.model | type) == "object" then (.model.display_name // .model.id) else .model end // empty' 2>/dev/null || true)
   COST=$(echo "$SESSION_JSON" | jq -r '.total_cost // empty' 2>/dev/null || true)
   CONTEXT_PCT=$(echo "$SESSION_JSON" | jq -r '.context_percent // empty' 2>/dev/null || true)
   PROJECT_DIR=$(echo "$SESSION_JSON" | jq -r '.workspace.project_dir // empty' 2>/dev/null || true)
 fi
 
 # --- Format model name ---
+# Display names ("Opus 5.5") pass through untouched. Raw ids are parsed by pattern rather
+# than a lookup table, so new releases format correctly without editing this script.
 format_model() {
   local m="$1"
-  case "$m" in
-    *opus*4*6*|*claude-opus-4-6*)   echo "Opus 4.6" ;;
-    *sonnet*4*6*|*claude-sonnet-4-6*) echo "Sonnet 4.6" ;;
-    *haiku*4*5*|*claude-haiku-4-5*) echo "Haiku 4.5" ;;
-    *opus*)   echo "Opus" ;;
-    *sonnet*) echo "Sonnet" ;;
-    *haiku*)  echo "Haiku" ;;
-    "")       echo "" ;;
-    *)        echo "$m" ;;
-  esac
+  # Minor is 1-2 digits so a date suffix (claude-opus-4-20250514) isn't read as a version.
+  if [[ "$m" =~ ^claude-([a-z]+)-([0-9]+)-([0-9]{1,2})($|[^0-9]) ]]; then
+    local family="${BASH_REMATCH[1]}"
+    echo "$(tr '[:lower:]' '[:upper:]' <<< "${family:0:1}")${family:1} ${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+  elif [[ "$m" =~ ^claude-([a-z]+)-([0-9]+)($|[^0-9]) ]]; then
+    local family="${BASH_REMATCH[1]}"
+    echo "$(tr '[:lower:]' '[:upper:]' <<< "${family:0:1}")${family:1} ${BASH_REMATCH[2]}"
+  else
+    echo "$m"
+  fi
 }
 
 # --- Time-ago calculation (macOS + GNU compatible) ---
