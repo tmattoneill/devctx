@@ -140,7 +140,9 @@ describe("Linear sync markers", () => {
   it("leaves a failed todo dirty so the next sync retries it", () => {
     const dir = makeTempRepo();
     const todo = addTodo(dir, "linked work", "high");
-    markTodoSynced(dir, todo.id);
+    const synced = markTodoSynced(dir, todo.id);
+    // Timestamps are to the millisecond, and a fast disk does both writes in one
+    while (new Date().toISOString() <= synced!.updated) { /* wait for the next tick */ }
 
     const failed = markTodoSyncFailed(dir, todo.id, "Linear API HTTP 500");
 
