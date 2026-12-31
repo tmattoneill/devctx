@@ -351,6 +351,23 @@ describe("reviews", () => {
     recordReview(repo, { reviewers: 2, findings: [bug] });
     await runChecks(repo);
     expect(push().err).toContain("no passing review");
+
+    // Nor can it be buried under another merge
+    git("checkout", "-qb", "other", "main~1");
+    write("other.txt", "z");
+    commit("other");
+    pass();
+    git("checkout", "-q", "main");
+    git("merge", "-q", "--no-ff", "-m", "second merge", "other");
+    await runChecks(repo);
+    expect(push().err).toContain("no passing review");
+
+    // A reviewed fix on top clears it
+    write("feature.txt", "fixed");
+    commit("fix");
+    pass();
+    await runChecks(repo);
+    expect(push().ok).toBe(true);
   });
 
   it("accepts a merge of reviewed work once the merge itself is checked", async () => {

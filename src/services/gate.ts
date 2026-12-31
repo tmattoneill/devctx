@@ -372,7 +372,6 @@ function unreviewedCommits(cwd: string, commit: string, remoteCommit: string): s
   const key = contentKey(cwd, commit);
   const own = latest.get(key);
   if (own) {
-    // A blocker is said outright, because the list below leaves merges out
     return own.blockers.length === 0 ? [] : [commit];
   }
 
@@ -381,12 +380,14 @@ function unreviewedCommits(cwd: string, commit: string, remoteCommit: string): s
   const known = ZERO_SHA.test(remoteCommit) ? [] : [remoteCommit];
   // Only reviews of work this commit builds on. A review of a later fix says nothing about it.
   const reviewed = passed.map((r) => r.commit).filter((c) => tryGit(cwd, ["merge-base", "--is-ancestor", c, commit]) !== null);
-  // --no-merges: the checks cover a merge's combined result, reviews cover the work in it
-  const commits = git(cwd, ["rev-list", "--no-merges", commit, "--not", ...known, ...reviewed]).split("\n").filter(Boolean);
-  return commits.filter((c) => {
+  const lines = git(cwd, ["rev-list", "--parents", commit, "--not", ...known, ...reviewed]).split("\n").filter(Boolean);
+  return lines.map((l) => l.split(" ")).filter(([c, ...parents]) => {
+    // The checks cover a merge's combined result and reviews cover the work in it,
+    // so a merge needs no review of its own. If it got one, a blocker still counts.
+    if (parents.length > 1) return (latest.get(contentKey(cwd, c))?.blockers.length ?? 0) > 0;
     const files = git(cwd, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", c]).split("\0").filter(Boolean);
     return files.some((f) => !CONTEXT_FILES.has(f));
-  });
+  }).map(([c]) => c);
 }
 
 /** Checks the remote relies on that the pushed config drops or alters. */
