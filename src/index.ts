@@ -25,7 +25,8 @@ import { generateNarrative, generateGoodbyeSummary } from "./services/narrative.
 import { aiStatusBanner } from "./services/ai-status.js";
 import { getCurrentVersion, bumpVersion, generateVersionSuggestion, fallbackVersionSuggestion } from "./services/version.js";
 import { scanProject, formatScanReport, generateAutoDescription, scanSourceTodos, formatSourceTodos } from "./services/scanner.js";
-import { installHooks } from "./services/hooks.js";
+import { installHooks, gateHookActive, GATE_CLI } from "./services/hooks.js";
+import { readConfig, latestCheck, CONFIG_FILE } from "./services/gate.js";
 import { readFileSync, existsSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -81,6 +82,38 @@ function describeContextSync(result: ContextSyncResult): string {
   if (result.written.length > 0) parts.push(`updated ${result.written.join(", ")}`);
   if (result.stripped.length > 0) parts.push(`removed the old devctx section from ${result.stripped.join(", ")}`);
   return parts.length > 0 ? parts.join("; ") : "no AGENTS.md in this repo, so no context file was written";
+}
+
+/**
+ * Push, having made sure the gate is in place first. The hook does the
+ * refusing, so a push from any terminal gets the same answer.
+ */
+function gatedPush(repoRoot: string, remote?: string, force?: boolean): string {
+  const gated = (readConfig(repoRoot)?.protect.length ?? 0) > 0;
+  if (gated && !gateHookActive(repoRoot)) {
+    installHooks(repoRoot);
+    if (!gateHookActive(repoRoot)) {
+      throw new Error(`${CONFIG_FILE} protects a branch, but git is not using devctx's pre-push hook here (is core.hooksPath set?). Push refused.`);
+    }
+  }
+  return gitPush(repoRoot, remote, force);
+}
+
+/** The Gate section of the git summary, including the exact CLI command. */
+function describeGate(repoRoot: string): string[] {
+  const cli = `node "${GATE_CLI}"`;
+  const lines = ["", "## Gate", `Command: \`${cli}\` (check, status, review, suggest)`];
+  try {
+    const config = readConfig(repoRoot);
+    if (!config) return [...lines, `Not set up: no ${CONFIG_FILE}. The \`suggest\` command prints a starting one.`];
+    lines.push(`Protected branches: ${config.protect.join(", ") || "none"}${config.requireReview ? " (review required)" : ""}`);
+    const check = latestCheck(repoRoot, "HEAD");
+    lines.push(`Current commit: ${check ? (check.ok ? "checks passed" : "checks failed") : "not checked"}`);
+    if (config.protect.length > 0 && !gateHookActive(repoRoot)) lines.push("⚠️ The pre-push hook is not installed. Run `devctx_start` to install it.");
+  } catch (error) {
+    lines.push(`⚠️ ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return lines;
 }
 
 // --- Auto-session-start ---
@@ -1042,6 +1075,8 @@ server.registerTool(
 
 When called with no command (or command "status"), returns a read-only git summary (commits, branches, status). When called with a command, executes the operation and logs it.
 
+In a repo with a devctx.config.json, a push to a protected branch is refused until that exact code has passed its checks. The summary's Gate section gives the command that runs them. Never work around a refusal; fix the cause or tell the user.
+
 Supported commands: commit, push, pull, checkout, merge, stash, status.`,
     inputSchema: {
       command: z.enum(["commit", "push", "pull", "checkout", "merge", "stash", "status"]).optional().describe("Git command to execute. Omit for read-only summary."),
@@ -1102,6 +1137,7 @@ Supported commands: commit, push, pull, checkout, merge, stash, status.`,
       for (const c of commits) {
         lines.push(`- \`${c.shortHash}\` ${c.subject} — *${c.author}* (${new Date(c.date).toLocaleDateString()})`);
       }
+      lines.push(...describeGate(repoRoot));
 
       return withGreeting({ content: [{ type: "text", text: lines.join("\n") }] });
     }
@@ -1136,7 +1172,7 @@ Supported commands: commit, push, pull, checkout, merge, stash, status.`,
           break;
         }
         case "push": {
-          output = gitPush(repoRoot, remote, force);
+          output = gatedPush(repoRoot, remote, force);
           activityType = "push";
           activityMessage = `Pushed ${currentBranch} to ${remote || "origin"}`;
           metadata.remote = remote || "origin";
@@ -1507,8 +1543,18 @@ server.registerTool(
       // and, once per repo, strips the old section out of CLAUDE.md, so either can
       // be dirty; git add on an unchanged file is a no-op.
       const committed = commitFiles(repoRoot, existingContextFiles(repoRoot), "devctx: session goodbye");
+      let pushNote = "";
       if (committed) {
-        try { gitPush(repoRoot); } catch { /* best effort — offline is fine */ }
+        try {
+          gatedPush(repoRoot);
+        } catch (error) {
+          // Offline is fine, but a refusal means unchecked work is sitting here
+          const detail = error instanceof Error ? error.message : String(error);
+          if (/push refused/i.test(detail)) {
+            const reasons = detail.split("\n").filter((l) => l.startsWith("  - "));
+            pushNote = ["", "⚠️ Nothing was pushed, because the gate refused it:", ...(reasons.length > 0 ? reasons : [detail])].join("\n");
+          }
+        }
       }
 
       // Count branches worked on
@@ -1549,6 +1595,7 @@ server.registerTool(
             ...(sessionDuration ? [`Duration: ${sessionDuration}.`] : []),
             ...todoDiffLines,
             ...(versionHint ? [versionHint] : []),
+            ...(pushNote ? [pushNote] : []),
             "",
             `Session record: \`${sessionFile.substring(repoRoot.length + 1)}\``,
             "",
@@ -1828,6 +1875,9 @@ server.registerTool(
       "| `devctx-focus` | Update what you're currently working on. Text after the command becomes the focus. |",
       "| `devctx-todos` | List todos. Also handles adding, updating, or removing if you say so. |",
       "| `devctx-git` | Git operations with auto-logging, or read-only summary. Supports commit, push, pull, checkout, merge, stash. |",
+      "| `devctx-check` | Run the project's checks on the current commit, so it can be pushed. Sets up the gate if there is none. |",
+      "| `devctx-review` | Two fresh agents review the current work without knowing who wrote it. Only a reproduced bug blocks. |",
+      "| `devctx-build` | Build one task twice with separate agents, review both blind, and keep the better one. |",
       "| `devctx-goodbye` | End-of-session wrap-up. Saves an AI summary, suggests todos, pauses tracking. |",
       "| `devctx-version` | Semantic versioning — AI-suggested bump level, creates annotated git tags, pushes to remote. |",
       "| `devctx-linear` | Sync Linear issues with devctx todos (configure, pull, push). Requires LINEAR_API_KEY. |",
@@ -1839,7 +1889,7 @@ server.registerTool(
       "",
       "In Claude Code they are slash commands: `/devctx-status`.",
       "In Codex they are skills: type `$devctx-status`, or just describe what you want and the matching skill fires.",
-      "Either way each one is a thin wrapper that calls the matching `devctx_*` MCP tool, so you can always call the tools directly instead.",
+      "Most are thin wrappers that call the matching `devctx_*` MCP tool, so you can always call the tools directly instead. Check, review and build are workflows that use the `devctx-gate` CLI.",
       "",
       "## How it works",
       "",

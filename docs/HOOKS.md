@@ -45,6 +45,7 @@ Each hook script follows a consistent pattern:
 ### Pre-push Hook
 - Triggered before pushing to a remote repository
 - Records which branch is being pushed and to which remote
+- Runs the push gate first when a commit involved has a `devctx.config.json`. This is the one hook that can stop a git operation, and `DEVCTX_SKIP_HOOKS` does not switch it off
 
 ## Installation Process
 
@@ -55,6 +56,7 @@ The `installHooks()` function in `hooks.ts` handles installation:
    - If a hook file already exists:
      - If it contains devctx markers, replaces the existing devctx section
      - Otherwise, appends the devctx hook to the existing hook
+     - In `pre-push`, the gate is its own section placed straight after the shebang, so it reads git's ref list first and then passes it on to your hook
    - If no hook file exists, creates a new one with shebang and hook content
 3. Sets appropriate execution permissions (0o755)
 
@@ -74,7 +76,7 @@ Hooks write directly to `.devctx/activity.log` in JSON format, which is then con
 ## Benefits
 
 1. **Automatic Tracking**: Captures Git activities whether they occur through your agent or the terminal
-2. **Non-Intrusive**: Hooks won't break Git operations even if devctx fails
+2. **Non-Intrusive**: Logging never breaks a Git operation. Only the push gate can refuse one, and only in repos that opt in. The one exception is a push over remote commits that this checkout does not have and cannot fetch, since they may carry a gate
 3. **Comprehensive**: Covers the full Git workflow (commit, branch, merge, push)
 4. **Consistent**: All activities are logged in the same format regardless of source
 

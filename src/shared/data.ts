@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, mkdirSync, existsSync, readdirSync, realpathSync } from "fs";
 import { join } from "path";
 import { createHash, randomBytes } from "crypto";
+import { shouldSyncTodos } from "../services/gate.js";
 import type { ProjectState, Todo, ActivityEntry, SourceTodo, LinearConfig } from "./types.js";
 
 const CLAUDETTE_DIR = ".devctx";
@@ -625,7 +626,8 @@ export function updateContextFiles(repoRoot: string, branch: string, state: Proj
   }
 
   if (agentsExists) {
-    const activeTodos = todos.filter((t) => t.status !== "done");
+    // AGENTS.md is committed, so in a public repo its todos are public
+    const activeTodos = shouldSyncTodos(repoRoot) ? todos.filter((t) => t.status !== "done") : [];
     const devctxSection = builddevctxSection(branch, state, activeTodos);
     let content = readFileSync(agentsPath, "utf-8");
 
