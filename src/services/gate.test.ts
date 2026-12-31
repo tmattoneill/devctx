@@ -321,6 +321,38 @@ describe("reviews", () => {
     expect(push().err).toContain("no passing review");
   });
 
+  it("does not let a review of later work cover a blocked commit before it", async () => {
+    config({ requireReview: true });
+    const blocked = commit("blocked");
+    recordReview(repo, { reviewers: 2, findings: [bug] });
+    write("app.txt", "good, fixed\n");
+    const fixed = commit("fixed");
+    pass();
+    git("reset", "-q", "--hard", blocked);
+    await runChecks(repo);
+    expect(push().err).toContain("no passing review");
+    git("reset", "-q", "--hard", fixed);
+    await runChecks(repo);
+    expect(push().ok).toBe(true);
+  });
+
+  it("refuses a merge whose own review found a blocker", async () => {
+    config({ requireReview: true });
+    commit("base");
+    git("checkout", "-qb", "feature");
+    write("feature.txt", "x");
+    commit("feature");
+    pass();
+    git("checkout", "-q", "main");
+    write("main.txt", "y");
+    commit("main work");
+    pass();
+    git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+    recordReview(repo, { reviewers: 2, findings: [bug] });
+    await runChecks(repo);
+    expect(push().err).toContain("no passing review");
+  });
+
   it("accepts a merge of reviewed work once the merge itself is checked", async () => {
     config({ requireReview: true });
     commit("base");
