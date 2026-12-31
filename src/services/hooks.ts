@@ -5,7 +5,8 @@ import { fileURLToPath } from "url";
 
 const START_MARKER = "# --- devctx hook start ---";
 const END_MARKER = "# --- devctx hook end ---";
-const GATE_LINE = "# Gate: refuse unchecked code on protected branches";
+const GATE_START = "# --- devctx gate start ---";
+const GATE_END = "# --- devctx gate end ---";
 
 /** Compiled next to this file's parent: dist/gate-cli.js */
 export const GATE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "gate-cli.js");
@@ -93,21 +94,43 @@ ${END_MARKER}`;
 }
 
 /**
- * The gate runs before the log entry, so a refused push is not logged as one.
- * It ignores DEVCTX_SKIP_HOOKS, which only exists to avoid double logging. Node
- * starts only when a commit involved carries a devctx.config.json, and if the
- * gate cannot run there, the push is refused rather than waved through.
+ * The gate goes first in the pre-push file, ahead of any hook that was already
+ * there: git's ref list can only be read once, and an earlier `exit 0` would skip
+ * the gate. It hands the list on to whatever follows. It ignores
+ * DEVCTX_SKIP_HOOKS, which only exists to avoid double logging. Node starts only
+ * when a commit involved carries a devctx.config.json, and if the gate cannot run
+ * there, the push is refused rather than waved through.
+ *
+ * A force push can replace a remote commit this checkout has never seen, and that
+ * commit may carry the gate. It is fetched by hash, which leaves the tracking
+ * branches alone so --force-with-lease still protects them.
  */
-function generatePrePushHook(gateCli: string): string {
-  return `
-${START_MARKER}
-${GATE_LINE}
+function generateGate(gateCli: string): string {
+  return `${GATE_START}
+# Refuse unchecked code on protected branches
 DEVCTX_REFS="$(cat)"
-DEVCTX_GATED=0
-for DEVCTX_WORD in \${DEVCTX_REFS:-HEAD}; do
-  if git cat-file -e "$DEVCTX_WORD:devctx.config.json" 2>/dev/null; then DEVCTX_GATED=1; fi
-done
-if [ "$DEVCTX_GATED" = "1" ]; then
+if ! printf '%s\\n' "$DEVCTX_REFS" | (
+  while read -r DEVCTX_SRC DEVCTX_NEW DEVCTX_DST DEVCTX_OLD; do
+    case "$DEVCTX_DST" in refs/heads/*) ;; *) continue ;; esac
+    case "$DEVCTX_NEW" in *[!0]*) ;; *) continue ;; esac
+    case "$DEVCTX_OLD" in *[!0]*) ;; *) continue ;; esac
+    git cat-file -e "$DEVCTX_OLD" 2>/dev/null && continue
+    git fetch -q --no-tags --no-write-fetch-head "$1" "$DEVCTX_OLD" </dev/null >/dev/null 2>&1
+    git cat-file -e "$DEVCTX_OLD" 2>/dev/null || exit 1
+  done
+  exit 0
+); then
+  echo "devctx: push refused, because the remote has commits this checkout could not read, and they may carry a gate." >&2
+  echo "Run git fetch and try again, or push with --no-verify." >&2
+  exit 1
+fi
+if printf '%s\\n' "$DEVCTX_REFS" | (
+  while read -r DEVCTX_SRC DEVCTX_NEW DEVCTX_DST DEVCTX_OLD; do
+    git cat-file -e "$DEVCTX_NEW:devctx.config.json" 2>/dev/null && exit 0
+    git cat-file -e "$DEVCTX_OLD:devctx.config.json" 2>/dev/null && exit 0
+  done
+  exit 1
+); then
   DEVCTX_GATE_CLI=${shellQuote(gateCli)}
   DEVCTX_NODE="$(command -v node 2>/dev/null)" || DEVCTX_NODE=${shellQuote(process.execPath)}
   if [ ! -f "$DEVCTX_GATE_CLI" ] || [ ! -x "$DEVCTX_NODE" ]; then
@@ -115,8 +138,33 @@ if [ "$DEVCTX_GATED" = "1" ]; then
     echo "Rebuild devctx and run devctx_start here, or push with --no-verify." >&2
     exit 1
   fi
-  printf '%s\\n' "$DEVCTX_REFS" | "$DEVCTX_NODE" "$DEVCTX_GATE_CLI" verify "$1" || exit 1
+  printf '%s\\n' "$DEVCTX_REFS" | "$DEVCTX_NODE" "$DEVCTX_GATE_CLI" verify || exit 1
 fi
+# Give the ref list back to the hooks below
+if [ -n "$DEVCTX_REFS" ]; then
+  exec <<DEVCTX_EOF
+$DEVCTX_REFS
+DEVCTX_EOF
+else
+  exec </dev/null
+fi
+${GATE_END}`;
+}
+
+/** Puts the gate straight after the shebang, replacing any earlier copy. */
+function withGate(hook: string, gateCli: string): string {
+  let rest = hook;
+  if (rest.includes(GATE_START) && rest.includes(GATE_END)) {
+    rest = rest.slice(0, rest.indexOf(GATE_START)) + rest.slice(rest.indexOf(GATE_END) + GATE_END.length).trimStart();
+  }
+  const shebang = rest.startsWith("#!") ? rest.split("\n", 1)[0] : "";
+  const body = rest.slice(shebang.length).trimStart();
+  return `${shebang || "#!/bin/sh"}\n${generateGate(gateCli)}\n\n${body}`;
+}
+
+function generatePrePushHook(): string {
+  return `
+${START_MARKER}
 # Log pushes to .devctx/activity.log
 (
   set +e
@@ -138,7 +186,7 @@ ${END_MARKER}`;
 
 // ── Hook installer ───────────────────────────────────────────
 
-const HOOK_GENERATORS: Record<string, (gateCli: string) => string> = {
+const HOOK_GENERATORS: Record<string, () => string> = {
   "post-commit": generatePostCommitHook,
   "post-checkout": generatePostCheckoutHook,
   "post-merge": generatePostMergeHook,
@@ -156,7 +204,7 @@ export function installHooks(repoRoot: string, gateCli: string = GATE_CLI): { in
 
   for (const [hookName, generator] of Object.entries(HOOK_GENERATORS)) {
     const hookPath = join(hooksDir, hookName);
-    const hookContent = generator(gateCli);
+    const hookContent = generator();
 
     try {
       if (existsSync(hookPath)) {
@@ -178,6 +226,7 @@ export function installHooks(repoRoot: string, gateCli: string = GATE_CLI): { in
         writeFileSync(hookPath, "#!/bin/sh\n" + hookContent + "\n");
       }
 
+      if (hookName === "pre-push") writeFileSync(hookPath, withGate(readFileSync(hookPath, "utf-8"), gateCli));
       chmodSync(hookPath, 0o755);
       installed.push(hookName);
     } catch {
@@ -192,7 +241,7 @@ export function installHooks(repoRoot: string, gateCli: string = GATE_CLI): { in
 export function gateHookActive(repoRoot: string): boolean {
   try {
     const path = execFileSync("git", ["rev-parse", "--git-path", "hooks/pre-push"], { cwd: repoRoot, encoding: "utf-8" }).trim();
-    return readFileSync(resolve(repoRoot, path), "utf-8").includes(GATE_LINE);
+    return readFileSync(resolve(repoRoot, path), "utf-8").includes(GATE_START);
   } catch {
     return false;
   }

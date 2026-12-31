@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "fs";
 import {
-  CONFIG_FILE, assumedPush, getReviewRecords, latestCheck, parsePushRefs, pushProblems,
+  CONFIG_FILE, getReviewRecords, latestCheck, parsePushRefs, pushProblems,
   readConfig, recordReview, runChecks, suggestConfig, worktreeRoot,
 } from "./services/gate.js";
 
@@ -18,7 +18,7 @@ const USAGE = `Usage: devctx-gate <command>
   review <file|->           Record a review round from JSON
          [--continue "why"] Allow another round after two failed ones, once the person agrees
   suggest                   Print a starting ${CONFIG_FILE} (writes nothing)
-  verify <remote>           Used by the pre-push hook, with git's ref list on stdin
+  verify                    Used by the pre-push hook, with git's ref list on stdin
 `;
 
 const cli = `node "${process.argv[1]}"`;
@@ -77,8 +77,7 @@ async function main(): Promise<number> {
     }
 
     case "verify": {
-      const refs = parsePushRefs(readFileSync(0, "utf-8"));
-      const problems = pushProblems(cwd, refs.length > 0 ? refs : assumedPush(cwd, args[0] ?? "origin"));
+      const problems = pushProblems(cwd, parsePushRefs(readFileSync(0, "utf-8")));
       if (problems.length === 0) return 0;
       console.error("devctx: push refused.");
       for (const p of problems) console.error(`  - ${p}`);

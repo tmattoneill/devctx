@@ -66,9 +66,10 @@ A committed `devctx.config.json` lists a repo's checks and the branches they pro
 - Checks run only through the `devctx-gate` CLI, never an MCP tool. `mcp__devctx` is on the always-allow list, so a tool that ran a repo's commands would let an agent run anything without a prompt
 - Results are keyed by a hash of the commit's content, leaving out `AGENTS.md` and `CLAUDE.md`. Otherwise every goodbye commit would need a fresh run. A reworded or squashed commit with the same content keeps its result
 - The gate reads its rules from the pushed commit and from the remote's current commit, so a push cannot loosen its own gate. Changing or removing an existing check is refused too; adding one or renaming it is fine
+- The gate sits first in the pre-push file, ahead of any hook already there, because git's ref list can only be read once. It passes the list on. A remote commit this checkout has never seen is fetched by hash first, and if that fails the push is refused, even in a repo without the config
 - It ignores `DEVCTX_SKIP_HOOKS`, which exists to prevent double logging. `--no-verify` is the person's way past it
 - Records live in the main checkout's `.devctx/` (`checks.json`, `reviews.json`), shared by linked worktrees. They guard against mistakes, not against an agent that forges them
-- It fails closed: no Node, no compiled CLI or an invalid config refuses the push, but only for repos that have the config
+- It fails closed: no Node, no compiled CLI or an invalid config refuses the push, but only for repos that have the config (or where the remote's commit cannot be read)
 
 ## Hosts
 
@@ -101,7 +102,7 @@ npm run typecheck  # type-checks the tests and the dashboard client, which `buil
 npm test           # vitest
 ```
 
-Vitest covers `scanner.ts`, `version.ts`, `shared/data.ts` and `ai-status.ts`, plus `durability.test.ts` (atomic writes, corrupt-file quarantine, activity-log appends, Linear sync markers, which context files get written and stripped) `gate.test.ts` (real pushes through the real hook) and `skills.test.ts` (the generated Codex skills match slash-commands and their frontmatter parses). 102 tests across 7 files. The root `tsconfig.json` excludes test files and the dashboard client, so `npm run build` type-checks neither — run `npm run typecheck` for those.
+Vitest covers `scanner.ts`, `version.ts`, `shared/data.ts` and `ai-status.ts`, plus `durability.test.ts` (atomic writes, corrupt-file quarantine, activity-log appends, Linear sync markers, which context files get written and stripped) `gate.test.ts` (real pushes through the real hook) and `skills.test.ts` (the generated Codex skills match slash-commands and their frontmatter parses). 105 tests across 7 files. The root `tsconfig.json` excludes test files and the dashboard client, so `npm run build` type-checks neither — run `npm run typecheck` for those.
 
 ## Tools (21 total)
 

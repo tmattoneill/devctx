@@ -372,8 +372,9 @@ function unreviewedCommits(cwd: string, commit: string, remoteCommit: string): s
   const key = contentKey(cwd, commit);
   if (passed.some((r) => r.content === key)) return [];
 
-  const known = ZERO_SHA.test(remoteCommit) || tryGit(cwd, ["cat-file", "-e", remoteCommit]) === null
-    ? ["--remotes"] : [remoteCommit];
+  // Only what this branch already accepted counts. For a new branch that is nothing,
+  // since other remote branches may be unprotected; one review of its tip covers it.
+  const known = ZERO_SHA.test(remoteCommit) ? [] : [remoteCommit];
   const reviewed = passed.map((r) => r.commit).filter((c) => tryGit(cwd, ["cat-file", "-e", `${c}^{commit}`]) !== null);
   // --no-merges: the checks cover a merge's combined result, reviews cover the work in it
   const commits = git(cwd, ["rev-list", "--no-merges", commit, "--not", ...known, ...reviewed]).split("\n").filter(Boolean);
@@ -413,6 +414,12 @@ export function pushProblems(cwd: string, refs: PushRef[]): string[] {
     const branch = remoteRef.slice("refs/heads/".length);
     const short = localCommit.slice(0, 8);
 
+    // Without it, the rules already on the remote are unknown
+    if (!ZERO_SHA.test(remoteCommit) && tryGit(cwd, ["cat-file", "-e", remoteCommit]) === null) {
+      problems.push(`The remote's ${branch} is at ${remoteCommit.slice(0, 8)}, which this checkout does not have. Run git fetch first.`);
+      continue;
+    }
+
     let next: GateConfig | null;
     let current: GateConfig | null;
     try {
@@ -451,18 +458,6 @@ export function pushProblems(cwd: string, refs: PushRef[]): string[] {
     }
   }
   return problems;
-}
-
-/**
- * What to verify when stdin is empty. Git sends nothing when everything is up
- * to date, but another hook in the same file may also have consumed it.
- */
-export function assumedPush(cwd: string, remote: string): PushRef[] {
-  const branch = tryGit(cwd, ["symbolic-ref", "--short", "HEAD"]);
-  const head = tryGit(cwd, ["rev-parse", "--verify", "HEAD"]);
-  if (!branch || !head) return [];
-  const known = tryGit(cwd, ["rev-parse", "--verify", `refs/remotes/${remote}/${branch}`]) ?? "0".repeat(40);
-  return known === head ? [] : [{ localCommit: head, remoteRef: `refs/heads/${branch}`, remoteCommit: known }];
 }
 
 // ── Suggesting a config ──────────────────────────────────────

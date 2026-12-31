@@ -151,12 +151,51 @@ describe("push gate", () => {
     expect(push().err).toContain("unknown setting protects");
   });
 
-  it("still refuses when an earlier hook has read git's ref list", () => {
+  it("sees the real destination when an existing hook reads git's ref list, and still feeds that hook", async () => {
+    config();
+    commit();
+    const hook = join(repo, ".git/hooks/pre-push");
+    writeFileSync(hook, `#!/bin/sh\ncat > "${join(base, "seen")}"\nexit 0\n`);
+    installHooks(repo, cli);
+    git("checkout", "-qb", "feature");
+    expect(push("feature:main").err).toContain("no check result");
+
+    await runChecks(repo);
+    expect(push("feature:main").ok).toBe(true);
+    expect(readFileSync(join(base, "seen"), "utf-8")).toContain("refs/heads/main");
+    // Nothing to push: the other hook must see no refs, not a blank line
+    expect(push("feature:main").ok).toBe(true);
+    expect(readFileSync(join(base, "seen"), "utf-8")).toBe("");
+  });
+
+  it("moves the gate back above code added before it", () => {
     config();
     commit();
     const hook = join(repo, ".git/hooks/pre-push");
     writeFileSync(hook, readFileSync(hook, "utf-8").replace("#!/bin/sh", "#!/bin/sh\ncat >/dev/null"));
-    expect(push().ok).toBe(false);
+    installHooks(repo, cli);
+    git("checkout", "-qb", "feature");
+    expect(push("feature:main").ok).toBe(false);
+  });
+
+  it("finds a gate on the remote that this checkout has not fetched", async () => {
+    commit();
+    expect(push().ok).toBe(true);
+    const first = repo;
+    repo = join(base, "second");
+    execFileSync("git", ["clone", "-q", "-b", "main", join(base, "remote.git"), repo]);
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.com");
+    config();
+    commit("add the gate");
+    expect(push().ok).toBe(true); // no hook in this clone
+    repo = first;
+    write("app.txt", "bad\n");
+    commit();
+    const tracking = git("rev-parse", "origin/main");
+    expect(push("--force", "main").err).toContain("removes the gate");
+    expect(git("rev-parse", "origin/main")).toBe(tracking); // --force-with-lease still works
+    expect(push("--force", "main:feature").ok).toBe(true);
   });
 
   it("does not grow the hook file on reinstall", () => {
@@ -234,6 +273,16 @@ describe("reviews", () => {
     expect(push().ok).toBe(false);
     pass(first);
     expect(push().ok).toBe(false);
+    pass();
+    expect(push().ok).toBe(true);
+  });
+
+  it("does not count an unprotected remote branch as a review", async () => {
+    config({ requireReview: true });
+    commit();
+    await runChecks(repo);
+    expect(push("main:feature").ok).toBe(true);
+    expect(push().err).toContain("no passing review");
     pass();
     expect(push().ok).toBe(true);
   });
