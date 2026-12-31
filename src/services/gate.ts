@@ -362,9 +362,10 @@ export function recordReview(
 
 /** Commits in the push that no passing review covers. */
 function unreviewedCommits(cwd: string, commit: string, remoteCommit: string): string[] {
-  // The newest review of a commit is the one that counts
+  // The newest review of some content is the one that counts, whichever commit
+  // carried it. By commit, a blocker found after a reword would lose to the old pass.
   const latest = new Map<string, ReviewRecord>();
-  for (const r of getReviewRecords(cwd)) latest.set(r.commit, r);
+  for (const r of getReviewRecords(cwd)) latest.set(r.content, r);
   const passed = [...latest.values()].filter((r) => r.blockers.length === 0);
 
   // Same content under another commit, such as a squash or a reworded message
@@ -380,6 +381,14 @@ function unreviewedCommits(cwd: string, commit: string, remoteCommit: string): s
     const files = git(cwd, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", c]).split("\0").filter(Boolean);
     return files.some((f) => !CONTEXT_FILES.has(f));
   });
+}
+
+/** Checks the remote relies on that the pushed config drops or alters. */
+function weakenedChecks(current: GateConfig, next: GateConfig): string[] {
+  const kept = (old: Check) => next.checks.some((c) =>
+    c.run === old.run && (c.dir ?? ".") === (old.dir ?? ".")
+    && (old.mustMatch === undefined || c.mustMatch === old.mustMatch));
+  return current.checks.filter((c) => !kept(c)).map((c) => c.name);
 }
 
 // ── The push gate ────────────────────────────────────────────
@@ -419,6 +428,12 @@ export function pushProblems(cwd: string, refs: PushRef[]): string[] {
     if (!next?.protect.includes(branch)) {
       problems.push(`${short} removes the gate on ${branch}. That is the person's decision.`);
       continue;
+    }
+
+    // A result only proves the pushed config's own checks passed
+    const weakened = current?.protect.includes(branch) ? weakenedChecks(current, next) : [];
+    if (weakened.length > 0) {
+      problems.push(`${short} changes or removes checks that ${branch} relies on: ${weakened.join(", ")}. That is the person's decision.`);
     }
 
     const check = latestCheck(cwd, localCommit);

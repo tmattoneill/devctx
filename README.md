@@ -96,7 +96,7 @@ Add a `devctx.config.json` to a repo and its protected branches only take code w
 | `ignoreUntracked` | Untracked paths to ignore (default `.claude`). Any other untracked file stops a check run |
 | `syncTodos` | `false` keeps todos out of `AGENTS.md`. Use it in public repos |
 
-Repos without the file behave as before. To push past the gate yourself, use `git push --no-verify`. The gate is local: it stops mistakes, and it does not cover merges made on GitHub.
+A push that changes or removes an existing check is also refused, because that is your decision rather than an agent's. Repos without the file behave as before. To push past the gate yourself, use `git push --no-verify`. The gate is local: it stops mistakes, and it does not cover merges made on GitHub.
 
 ## Tools (21)
 

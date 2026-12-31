@@ -119,6 +119,26 @@ describe("push gate", () => {
     expect(skipped.status).not.toBe(0);
   });
 
+  it("does not let a push weaken the checks it is judged by", async () => {
+    config();
+    commit();
+    await runChecks(repo);
+    expect(push().ok).toBe(true);
+
+    config({ checks: [{ name: "app", run: "true" }] });
+    write("app.txt", "bad\n");
+    commit();
+    expect((await runChecks(repo)).ok).toBe(true);
+    expect(push().err).toContain("changes or removes checks");
+
+    // Renaming a check, tightening it or adding another is not weakening
+    config({ checks: [{ name: "renamed", run: "grep good app.txt", mustMatch: "good" }, { name: "app", run: "grep -q good app.txt" }] });
+    write("app.txt", "good\n");
+    commit();
+    await runChecks(repo);
+    expect(push().ok).toBe(true);
+  });
+
   it("refuses when the gate cannot run or its config is broken", () => {
     config();
     commit();
@@ -216,6 +236,16 @@ describe("reviews", () => {
     expect(push().ok).toBe(false);
     pass();
     expect(push().ok).toBe(true);
+  });
+
+  it("lets a newer blocker override an older pass of the same content", async () => {
+    config({ requireReview: true });
+    commit();
+    await runChecks(repo);
+    pass();
+    git("commit", "-q", "--amend", "-m", "reworded");
+    recordReview(repo, { reviewers: 2, findings: [bug] });
+    expect(push().err).toContain("no passing review");
   });
 
   it("accepts a merge of reviewed work once the merge itself is checked", async () => {
