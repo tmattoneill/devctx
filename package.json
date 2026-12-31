@@ -6,6 +6,7 @@
   "main": "dist/index.js",
   "bin": {
     "devctx-mcp": "dist/index.js",
+    "devctx-gate": "dist/gate-cli.js",
     "devctx-dash": "dist/dashboard/cli.js",
     "devctx-statusline": "statusline/devctx-statusline.sh"
   },

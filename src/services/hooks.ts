@@ -1,8 +1,16 @@
+import { execFileSync } from "child_process";
 import { readFileSync, writeFileSync, existsSync, chmodSync } from "fs";
-import { join } from "path";
+import { dirname, join, resolve } from "path";
+import { fileURLToPath } from "url";
 
 const START_MARKER = "# --- devctx hook start ---";
 const END_MARKER = "# --- devctx hook end ---";
+const GATE_LINE = "# Gate: refuse unchecked code on protected branches";
+
+/** Compiled next to this file's parent: dist/gate-cli.js */
+export const GATE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "gate-cli.js");
+
+const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 // ── Hook script templates ────────────────────────────────────
 
@@ -84,9 +92,31 @@ ${START_MARKER}
 ${END_MARKER}`;
 }
 
-function generatePrePushHook(): string {
+/**
+ * The gate runs before the log entry, so a refused push is not logged as one.
+ * It ignores DEVCTX_SKIP_HOOKS, which only exists to avoid double logging. Node
+ * starts only when a commit involved carries a devctx.config.json, and if the
+ * gate cannot run there, the push is refused rather than waved through.
+ */
+function generatePrePushHook(gateCli: string): string {
   return `
 ${START_MARKER}
+${GATE_LINE}
+DEVCTX_REFS="$(cat)"
+DEVCTX_GATED=0
+for DEVCTX_WORD in \${DEVCTX_REFS:-HEAD}; do
+  if git cat-file -e "$DEVCTX_WORD:devctx.config.json" 2>/dev/null; then DEVCTX_GATED=1; fi
+done
+if [ "$DEVCTX_GATED" = "1" ]; then
+  DEVCTX_GATE_CLI=${shellQuote(gateCli)}
+  DEVCTX_NODE="$(command -v node 2>/dev/null)" || DEVCTX_NODE=${shellQuote(process.execPath)}
+  if [ ! -f "$DEVCTX_GATE_CLI" ] || [ ! -x "$DEVCTX_NODE" ]; then
+    echo "devctx: push refused, because the gate could not run ($DEVCTX_NODE $DEVCTX_GATE_CLI)." >&2
+    echo "Rebuild devctx and run devctx_start here, or push with --no-verify." >&2
+    exit 1
+  fi
+  printf '%s\\n' "$DEVCTX_REFS" | "$DEVCTX_NODE" "$DEVCTX_GATE_CLI" verify "$1" || exit 1
+fi
 # Log pushes to .devctx/activity.log
 (
   set +e
@@ -108,14 +138,14 @@ ${END_MARKER}`;
 
 // ── Hook installer ───────────────────────────────────────────
 
-const HOOK_GENERATORS: Record<string, () => string> = {
+const HOOK_GENERATORS: Record<string, (gateCli: string) => string> = {
   "post-commit": generatePostCommitHook,
   "post-checkout": generatePostCheckoutHook,
   "post-merge": generatePostMergeHook,
   "pre-push": generatePrePushHook,
 };
 
-export function installHooks(repoRoot: string): { installed: string[]; skipped: string[] } {
+export function installHooks(repoRoot: string, gateCli: string = GATE_CLI): { installed: string[]; skipped: string[] } {
   const hooksDir = join(repoRoot, ".git", "hooks");
   const installed: string[] = [];
   const skipped: string[] = [];
@@ -126,7 +156,7 @@ export function installHooks(repoRoot: string): { installed: string[]; skipped: 
 
   for (const [hookName, generator] of Object.entries(HOOK_GENERATORS)) {
     const hookPath = join(hooksDir, hookName);
-    const hookContent = generator();
+    const hookContent = generator(gateCli);
 
     try {
       if (existsSync(hookPath)) {
@@ -134,7 +164,9 @@ export function installHooks(repoRoot: string): { installed: string[]; skipped: 
 
         if (existing.includes(START_MARKER) && existing.includes(END_MARKER)) {
           // Replace existing devctx section
-          const before = existing.substring(0, existing.indexOf(START_MARKER));
+          // trimEnd: the template opens with a newline, and keeping the old one
+          // too added a blank line on every reinstall
+          const before = existing.substring(0, existing.indexOf(START_MARKER)).trimEnd() + "\n";
           const after = existing.substring(existing.indexOf(END_MARKER) + END_MARKER.length);
           writeFileSync(hookPath, before + hookContent + after);
         } else {
@@ -154,4 +186,14 @@ export function installHooks(repoRoot: string): { installed: string[]; skipped: 
   }
 
   return { installed, skipped };
+}
+
+/** Whether the pre-push hook git will actually use carries the gate. */
+export function gateHookActive(repoRoot: string): boolean {
+  try {
+    const path = execFileSync("git", ["rev-parse", "--git-path", "hooks/pre-push"], { cwd: repoRoot, encoding: "utf-8" }).trim();
+    return readFileSync(resolve(repoRoot, path), "utf-8").includes(GATE_LINE);
+  } catch {
+    return false;
+  }
 }

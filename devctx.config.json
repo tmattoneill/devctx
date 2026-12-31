@@ -1,0 +1,7 @@
+{
+  "checks": [
+    { "name": "typecheck", "run": "npm run typecheck" },
+    { "name": "test", "run": "npm test", "mustMatch": "Tests\\s+.*\\b[1-9]\\d* passed" }
+  ],
+  "protect": ["main"]
+}

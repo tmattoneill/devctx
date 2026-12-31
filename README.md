@@ -72,6 +72,32 @@ devctx scans your codebase for `TODO`, `FIXME`, `HACK`, and `XXX` comments durin
 
 When you have an `ANTHROPIC_API_KEY` set, status, goodbye and version call `claude-sonnet-5` to generate a prose summary of your session — recent work, deploy status, prioritised next steps. Effort is pinned low and token budgets cover the reasoning as well as the prose (2000 for status, 4000 for goodbye, 1500 for version). Without the key you get a deterministic fallback that's still useful, and devctx tells you which one you got: a missing key, a rejected key and a retired model read differently in the output rather than all looking the same.
 
+### Push gate
+
+Add a `devctx.config.json` to a repo and its protected branches only take code whose checks passed:
+
+```json
+{
+  "checks": [
+    { "name": "types", "run": "npm run typecheck" },
+    { "name": "tests", "run": "pytest -q", "dir": "backend", "mustMatch": "[1-9]\\d* passed" }
+  ],
+  "protect": ["main"]
+}
+```
+
+`/devctx-check` runs the checks on the current commit and records the result. The pre-push hook then refuses anything else on a protected branch, from any terminal. The result belongs to that exact content, so one more edit needs one more run. `mustMatch` catches a test command that succeeds by running no tests.
+
+| Setting | Meaning |
+|---------|---------|
+| `checks` | `name` and `run`, plus optional `dir`, `timeoutSeconds` (default 900) and `mustMatch` |
+| `protect` | Branches that need passing checks |
+| `requireReview` | Also require a passing `/devctx-review` for every commit pushed there |
+| `ignoreUntracked` | Untracked paths to ignore (default `.claude`). Any other untracked file stops a check run |
+| `syncTodos` | `false` keeps todos out of `AGENTS.md`. Use it in public repos |
+
+Repos without the file behave as before. To push past the gate yourself, use `git push --no-verify`. The gate is local: it stops mistakes, and it does not cover merges made on GitHub.
+
 ## Tools (21)
 
 | Tool | Type | Description |
@@ -116,7 +142,7 @@ In Codex they are skills, invoked as `$devctx-status` or fired automatically whe
 ln -sfn "$PWD/skills"/*/ ~/.agents/skills/
 ```
 
-Each one is a thin wrapper around the matching `devctx_*` MCP tool, so you can always call the tools directly instead.
+Most are thin wrappers around the matching `devctx_*` MCP tool, so you can always call the tools directly instead. `devctx-check`, `devctx-review` and `devctx-build` are workflows built on the `devctx-gate` CLI.
 
 | Command | Purpose |
 |---------|---------|
@@ -130,6 +156,9 @@ Each one is a thin wrapper around the matching `devctx_*` MCP tool, so you can a
 | `devctx-focus` | Set current focus |
 | `devctx-todos` | Manage todos |
 | `devctx-git` | Git operations with logging |
+| `devctx-check` | Run the project's checks, or set up the push gate |
+| `devctx-review` | Blind review by two separate agents |
+| `devctx-build` | Two builders, two reviewers, keep one build |
 | `devctx-version` | Suggest and create a semver tag |
 | `devctx-linear` | Sync todos with Linear issues |
 | `devctx-help` | Show available commands |
@@ -150,8 +179,8 @@ The installer detects which agents you have and wires up whichever it finds. It 
 1. Installs dependencies and builds the project (`npm install && npm run build:all`)
 2. Prompts for MCP registration scope (system-wide or project-only)
 3. Optionally configures your Anthropic API key for AI narrative summaries
-4. Claude Code: registers with `claude mcp add`, symlinks the 14 slash commands to `~/.claude/commands/`, adds `mcp__devctx` to permissions, and optionally sets up the status line
-5. Codex: registers with `codex mcp add` and symlinks the 13 skills to `~/.agents/skills/`
+4. Claude Code: registers with `claude mcp add`, symlinks the 17 slash commands to `~/.claude/commands/`, adds `mcp__devctx` to permissions, and optionally sets up the status line
+5. Codex: registers with `codex mcp add` and symlinks the 16 skills to `~/.agents/skills/`
 
 If Node.js isn't installed, the script detects your platform (macOS/Ubuntu/Fedora/Arch) and offers to install it.
 
@@ -193,7 +222,7 @@ codex mcp list         # verify
 
 `codex mcp list` shows `Auth: Unsupported` against devctx. That refers to OAuth on the local stdio transport and applies to every stdio server; it does not mean devctx is unsupported.
 
-The API key is optional. Without it everything works and the summaries fall back to a deterministic one built from git history, todos and the activity log; devctx tells you in its output which one you got. The AI path is Anthropic-only by design, so there is one set of prompts to keep working rather than two. devctx never modifies source code, runs arbitrary shell commands, or accesses the network beyond the optional narrative call and Linear sync.
+The API key is optional. Without it everything works and the summaries fall back to a deterministic one built from git history, todos and the activity log; devctx tells you in its output which one you got. The AI path is Anthropic-only by design, so there is one set of prompts to keep working rather than two. The MCP server never modifies source code, runs a project's own commands, or accesses the network beyond the optional narrative call and Linear sync.
 
 ### Linear under Codex
 

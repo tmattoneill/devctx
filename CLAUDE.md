@@ -14,6 +14,7 @@ MCP server that gives Claude Code persistent project context across sessions. Tr
 
 ```
 src/
+  gate-cli.ts           # `devctx-gate` entry point: check, status, review, suggest, verify
   index.ts              # Tool registration, handlers, MCP server setup, auto-session-start
   services/
     scanner.ts          # Project auto-detection (language, framework, CI/CD, infra)
@@ -23,6 +24,7 @@ src/
     narrative.ts        # AI summary + goodbye session summary via Claude API (with deterministic fallback)
     version.ts          # Semver tag suggestions from commits since the last tag (AI, with fallback)
     ai-status.ts        # Classifies and records why the last Anthropic call failed
+    gate.ts             # Push gate: devctx.config.json, check results, review records
     format.ts           # Text formatters for whereami, todos, activity
     linear.ts           # Linear GraphQL API client + sync logic (pull/push)
 scripts/
@@ -36,7 +38,7 @@ skills/                 # Generated Codex skills, one <name>/SKILL.md each
     cli.ts              # `devctx-dash` entry point
     server.ts           # Fastify JSON API + static host for the client bundle (binds 127.0.0.1)
     client/             # React + Vite SPA, its own tsconfig, builds to client/dist
-slash-commands/         # Source of truth: 14 commands, symlinked to ~/.claude/commands/
+slash-commands/         # Source of truth: 17 commands, symlinked to ~/.claude/commands/
 ```
 
 ## Key patterns
@@ -56,6 +58,17 @@ slash-commands/         # Source of truth: 14 commands, symlinked to ~/.claude/c
 - The context section is located by the LAST marker pair in the file, so prose that names the markers is not mistaken for the generated block
 - `devctx_goodbye` saves session records to `.devctx/sessions/` and auto-generates suggested todos
 - Todos have `source?: "manual" | "suggested" | "linear"` — suggested todos shown with `[suggested]` tag; Linear-linked todos show `[PROJ-123]` identifier
+
+## Push gate
+
+A committed `devctx.config.json` lists a repo's checks and the branches they protect. The pre-push hook refuses a protected branch until that code has passed.
+
+- Checks run only through the `devctx-gate` CLI, never an MCP tool. `mcp__devctx` is on the always-allow list, so a tool that ran a repo's commands would let an agent run anything without a prompt
+- Results are keyed by a hash of the commit's content, leaving out `AGENTS.md` and `CLAUDE.md`. Otherwise every goodbye commit would need a fresh run. A reworded or squashed commit with the same content keeps its result
+- The gate reads its rules from the pushed commit and from the remote's current commit, so a push cannot loosen its own gate
+- It ignores `DEVCTX_SKIP_HOOKS`, which exists to prevent double logging. `--no-verify` is the person's way past it
+- Records live in the main checkout's `.devctx/` (`checks.json`, `reviews.json`), shared by linked worktrees. They guard against mistakes, not against an agent that forges them
+- It fails closed: no Node, no compiled CLI or an invalid config refuses the push, but only for repos that have the config
 
 ## Hosts
 
@@ -88,7 +101,7 @@ npm run typecheck  # type-checks the tests and the dashboard client, which `buil
 npm test           # vitest
 ```
 
-Vitest covers `scanner.ts`, `version.ts`, `shared/data.ts` and `ai-status.ts`, plus `durability.test.ts` (atomic writes, corrupt-file quarantine, activity-log appends, Linear sync markers, which context files get written and stripped) and `skills.test.ts` (the generated Codex skills match slash-commands and their frontmatter parses). 78 tests across 6 files. The root `tsconfig.json` excludes test files and the dashboard client, so `npm run build` type-checks neither — run `npm run typecheck` for those.
+Vitest covers `scanner.ts`, `version.ts`, `shared/data.ts` and `ai-status.ts`, plus `durability.test.ts` (atomic writes, corrupt-file quarantine, activity-log appends, Linear sync markers, which context files get written and stripped) `gate.test.ts` (real pushes through the real hook) and `skills.test.ts` (the generated Codex skills match slash-commands and their frontmatter parses). 100 tests across 7 files. The root `tsconfig.json` excludes test files and the dashboard client, so `npm run build` type-checks neither — run `npm run typecheck` for those.
 
 ## Tools (21 total)
 
