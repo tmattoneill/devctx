@@ -277,6 +277,30 @@ describe("reviews", () => {
     expect(push().ok).toBe(true);
   });
 
+  it("does not let a reviewed push drop the review rule or ignore more files", async () => {
+    config({ requireReview: true });
+    commit();
+    await runChecks(repo);
+    pass();
+    expect(push().ok).toBe(true);
+
+    config({ ignoreUntracked: [".claude", "scratch"] });
+    commit("loosen");
+    await runChecks(repo);
+    pass();
+    const { ok, err } = push();
+    expect(ok).toBe(false);
+    expect(err).toContain("review requirement");
+    expect(err).toContain("scratch");
+
+    // Turning a rule on is not loosening
+    config({ requireReview: true, ignoreUntracked: [] });
+    commit("tighten");
+    await runChecks(repo);
+    pass();
+    expect(push().ok).toBe(true);
+  });
+
   it("does not count an unprotected remote branch as a review", async () => {
     config({ requireReview: true });
     commit();

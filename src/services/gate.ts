@@ -443,6 +443,16 @@ export function pushProblems(cwd: string, refs: PushRef[]): string[] {
       problems.push(`${short} changes or removes checks that ${branch} relies on: ${weakened.join(", ")}. That is the person's decision.`);
     }
 
+    if (current?.protect.includes(branch)) {
+      if (current.requireReview && !next.requireReview) {
+        problems.push(`${short} removes the review requirement on ${branch}. That is the person's decision.`);
+      }
+      const ignored = next.ignoreUntracked.filter((p) => !current.ignoreUntracked.includes(p));
+      if (ignored.length > 0) {
+        problems.push(`${short} lets checks on ${branch} ignore more untracked files: ${ignored.join(", ")}. That is the person's decision.`);
+      }
+    }
+
     const check = latestCheck(cwd, localCommit);
     if (!check) {
       problems.push(`${short} has no check result, and ${branch} only takes code whose checks passed.`);
