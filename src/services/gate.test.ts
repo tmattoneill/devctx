@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
-import { execFileSync, spawnSync } from "child_process";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { execFileSync, spawn, spawnSync } from "child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
@@ -25,6 +25,7 @@ const write = (file: string, text: string) => writeFileSync(join(repo, file), te
 const commit = (message = "work") => { git("add", "-A"); git("commit", "-qm", message); return git("rev-parse", "HEAD"); };
 const config = (extra: object = {}) =>
   write("devctx.config.json", JSON.stringify({ checks: [{ name: "app", run: "grep -q good app.txt" }], protect: ["main"], ...extra }));
+const commitFile = (text: string) => { write("extra.txt", text); return commit(text); };
 function push(...args: string[]) {
   const r = spawnSync("git", ["push", "origin", ...(args.length > 0 ? args : ["main"])], { cwd: repo, encoding: "utf-8" });
   return { ok: r.status === 0, err: r.stderr };
@@ -198,6 +199,24 @@ describe("push gate", () => {
     expect(push("--force", "main:feature").ok).toBe(true);
   });
 
+  it("reads the remote's rules from where the push goes, not where fetches come from", async () => {
+    commit();
+    const pushTo = join(base, "push.git");
+    git("init", "-q", "--bare", pushTo);
+    git("remote", "set-url", "--push", "origin", pushTo);
+    expect(push().ok).toBe(true);
+    const first = repo;
+    repo = join(base, "second");
+    execFileSync("git", ["clone", "-q", "-b", "main", pushTo, repo]);
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.com");
+    commitFile("elsewhere");
+    expect(push().ok).toBe(true);
+    repo = first;
+    commitFile("here");
+    expect(push("--force", "main").ok).toBe(true);
+  });
+
   it("does not grow the hook file on reinstall", () => {
     const hook = join(repo, ".git/hooks/pre-push");
     installHooks(repo, cli);
@@ -238,6 +257,19 @@ describe("running checks", () => {
     const before = getCheckRecords(repo).length;
     await expect(runChecks(repo)).rejects.toThrow("changed the checkout");
     expect(getCheckRecords(repo).length).toBe(before);
+  });
+
+  it("stops the running check when it is interrupted", async () => {
+    config({ checks: [{ name: "slow", run: "touch ../started; sleep 1; touch ../finished" }] });
+    commit();
+    const child = spawn(process.execPath, [cli, "check"], { cwd: repo, stdio: "ignore" });
+    const ended = new Promise((done) => child.on("exit", (_code, signal) => done(signal)));
+    while (!existsSync(join(base, "started"))) await new Promise((r) => setTimeout(r, 20));
+    child.kill("SIGINT");
+    expect(await ended).toBe("SIGINT");
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(existsSync(join(base, "finished"))).toBe(false);
+    expect(getCheckRecords(repo)).toEqual([]);
   });
 
   it("shares results between linked worktrees", async () => {

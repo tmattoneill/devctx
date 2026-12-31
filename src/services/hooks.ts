@@ -102,7 +102,8 @@ ${END_MARKER}`;
  * there, the push is refused rather than waved through.
  *
  * A force push can replace a remote commit this checkout has never seen, and that
- * commit may carry the gate. It is fetched by hash, which leaves the tracking
+ * commit may carry the gate. It is fetched from the push URL ($2, since a remote can
+ * fetch from elsewhere) and by hash, which leaves the tracking
  * branches alone so --force-with-lease still protects them.
  */
 function generateGate(gateCli: string): string {
@@ -115,7 +116,7 @@ if ! printf '%s\\n' "$DEVCTX_REFS" | (
     case "$DEVCTX_NEW" in *[!0]*) ;; *) continue ;; esac
     case "$DEVCTX_OLD" in *[!0]*) ;; *) continue ;; esac
     git cat-file -e "$DEVCTX_OLD" 2>/dev/null && continue
-    git fetch -q --no-tags --no-write-fetch-head "$1" "$DEVCTX_OLD" </dev/null >/dev/null 2>&1
+    git fetch -q --no-tags --no-write-fetch-head "$2" "$DEVCTX_OLD" </dev/null >/dev/null 2>&1
     git cat-file -e "$DEVCTX_OLD" 2>/dev/null || exit 1
   done
   exit 0

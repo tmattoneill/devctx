@@ -102,7 +102,7 @@ npm run typecheck  # type-checks the tests and the dashboard client, which `buil
 npm test           # vitest
 ```
 
-Vitest covers `scanner.ts`, `version.ts`, `shared/data.ts` and `ai-status.ts`, plus `durability.test.ts` (atomic writes, corrupt-file quarantine, activity-log appends, Linear sync markers, which context files get written and stripped) `gate.test.ts` (real pushes through the real hook) and `skills.test.ts` (the generated Codex skills match slash-commands and their frontmatter parses). 108 tests across 7 files. The root `tsconfig.json` excludes test files and the dashboard client, so `npm run build` type-checks neither — run `npm run typecheck` for those.
+Vitest covers `scanner.ts`, `version.ts`, `shared/data.ts` and `ai-status.ts`, plus `durability.test.ts` (atomic writes, corrupt-file quarantine, activity-log appends, Linear sync markers, which context files get written and stripped) `gate.test.ts` (real pushes through the real hook) and `skills.test.ts` (the generated Codex skills match slash-commands and their frontmatter parses). 110 tests across 7 files. The root `tsconfig.json` excludes test files and the dashboard client, so `npm run build` type-checks neither — run `npm run typecheck` for those.
 
 ## Tools (21 total)
 

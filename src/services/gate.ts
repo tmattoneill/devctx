@@ -252,10 +252,13 @@ function runCheck(root: string, logDir: string, check: Check): Promise<CheckResu
     const child = spawn("sh", ["-c", check.run], {
       cwd: join(root, check.dir ?? "."), detached: true, stdio: ["ignore", "pipe", "pipe"],
     });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
-    }, timeout * 1000);
+    const stop = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ } };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeout * 1000);
+    // Ctrl-C does not reach that group by itself, so stop it and then end as usual
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    const release = () => signals.forEach((s) => process.off(s, interrupted));
+    const interrupted = (signal: NodeJS.Signals) => { stop(); release(); process.kill(process.pid, signal); };
+    signals.forEach((s) => process.on(s, interrupted));
     child.stdout.on("data", (d) => chunks.push(d));
     child.stderr.on("data", (d) => chunks.push(d));
 
@@ -264,6 +267,7 @@ function runCheck(root: string, logDir: string, check: Check): Promise<CheckResu
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      release();
       const output = Buffer.concat(chunks).toString("utf-8").replace(ANSI, "");
       let why = reason;
       if (!why && check.mustMatch && !new RegExp(check.mustMatch, "m").test(output)) {
